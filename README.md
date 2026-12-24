@@ -4,7 +4,7 @@ App Android **100% offline** de manipulação de PDF: visualizador, conversões,
 
 ## Funcionalidades
 
-- **Viewer de PDF/Word/imagem** com zoom, modo livro, anotações, editor de Word e **pesquisa de texto** (sem acento/caixa, com destaque e navegação entre ocorrências — PDF e Word). Barra inferior: pesquisar · funções · salvar · compartilhar · histórico.
+- **Viewer de PDF/Word/Planilhas/imagem** com zoom, modo livro, anotações, editor de Word, **editor completo de planilhas estilo Google Sheets Mobile** (`.xlsx`, `.xls`, `.csv`, criar do zero, fórmulas PT-BR/EN ao vivo com HyperFormula, múltiplas abas, formatação preservada em `.xlsx`, ordenação, filtros, congelamento, mesclagem e desfazer/refazer) e **pesquisa de texto** (sem acento/caixa, com destaque e navegação entre ocorrências — PDF, Word e Planilhas). Barra inferior: pesquisar · funções · salvar · compartilhar · histórico.
 - **Remover senha**: gera uma cópia do PDF sem criptografia (qpdf em WebAssembly, offline); disponível na Home, no bloco de funções do viewer e no próprio dialog de senha ao abrir um PDF protegido.
 - **Conversões** (todas offline, no próprio device):
   - PDF → Imagem (PNG/JPG)
@@ -13,7 +13,7 @@ App Android **100% offline** de manipulação de PDF: visualizador, conversões,
   - Imagem → Word (OCR)
   - Word (docx) → PDF / Imagem
   - HTML → PDF / Imagem
-  - Excel (xlsx) → PDF / Imagem
+  - Excel (`.xlsx`, `.xls`, `.csv`) → PDF / Imagem
 - **Compressão**: PDF, imagem e vídeo.
 - **Organização de páginas**: juntar (merge), dividir (split) e remover páginas de um PDF.
 - **Digitalizar (scan)**: captura via câmera com filtros de imagem (realce de documento) e exportação para PDF.
@@ -27,7 +27,7 @@ App Android **100% offline** de manipulação de PDF: visualizador, conversões,
   - `pdf-lib` (manipulação de PDF: merge/split/remove/compress)
   - `@neslinesli93/qpdf-wasm` (qpdf em WebAssembly: remover senha/criptografia)
   - `docx` + `mammoth` (geração/leitura de Word)
-  - `xlsx` (SheetJS, Excel)
+  - `exceljs` + `xlsx` (SheetJS) + `hyperformula` 3.5.0 (planilhas `.xlsx`/`.xls`/`.csv`, estilos e motor de fórmulas offline)
   - `tesseract.js` (OCR)
   - `browser-image-compression` / `html2canvas` (imagem e HTML)
 - Plugins nativos Android (Capacitor, Java):
@@ -122,8 +122,8 @@ arquivos `public/x2t/x2t.js` e `public/x2t/x2t.wasm` vêm de
 `scripts/fetch-x2t.sh` (sha512 conferido) e a licença deles vai junto no app
 (`public/x2t/LICENSE-ONLYOFFICE.txt`). O rodapé do app leva ao código-fonte.
 
-As demais dependências mantêm as próprias licenças (MIT, Apache-2.0, OFL nas
-fontes de `public/fonts/docx/LICENSES.md`). O `docx-preview` recebe um patch
+As demais dependências mantêm as próprias licenças (MIT, Apache-2.0, GPL-3.0 no
+`hyperformula` 3.5.0, OFL nas fontes de `public/fonts/docx/LICENSES.md`). O `docx-preview` recebe um patch
 local (`patches/docx-preview+0.4.1.patch`, aplicado no `postinstall` pelo
 `patch-package`): caixas de texto, grupos e imagens VML viram HTML (o `.doc`
 antigo convertido usa muito) e a direção de texto `lrTb` volta a ser horizontal.

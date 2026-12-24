@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, Bold, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  Download, Hand, Highlighter, Italic, LayoutGrid, List, LockOpen, Pencil, PenLine,
+  Download, FileSpreadsheet, Hand, Highlighter, Italic, LayoutGrid, List, LockOpen, Pencil, PenLine,
   ScrollText, Search, Share2, Type, Undo2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  pickFiles, DOCX_MIME, DOC_MIME, isDocxFile, isLegacyDocFile, isWordFile, WORD_ACCEPT,
+  pickFiles, DOCX_MIME, DOC_MIME, XLSX_MIME, XLS_MIME, CSV_MIME,
+  isDocxFile, isLegacyDocFile, isWordFile, isSpreadsheetFile, isXlsFile, isCsvFile,
+  WORD_ACCEPT, SPREADSHEET_ACCEPT, xlsxName,
 } from "../lib/files";
 import { docToDocx, docxName } from "../lib/convert/docToDocx";
 import { saveToDevice } from "../lib/mediaSaver";
@@ -53,7 +55,12 @@ import ShareMenu from "../components/ShareMenu";
 import ActionsMenu, { type ViewerFileKind } from "../components/ActionsMenu";
 import DiscoverPassword from "../components/DiscoverPassword";
 import DocxView from "../components/DocxView";
+import SpreadsheetEditor, { type SpreadsheetEditorHandle } from "../components/SpreadsheetEditor";
 import { prepareDocx, type PreparedDocx } from "../lib/docx/render";
+import {
+  createEmptyWorkbook, exportActiveSheetToCsv, exportWorkbookToXlsx, parseSpreadsheet,
+} from "../lib/sheet/io";
+import type { SheetSearchHit, WorkbookData } from "../lib/sheet/types";
 
 /** Botão da toolbar de edição: preventDefault no mousedown preserva a seleção. */
 const ToolBtn = ({ label, onClick, children }: {
@@ -351,6 +358,13 @@ const Viewer = () => {
   const [name, setName] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null); // modo imagem
   const [docxDoc, setDocxDoc] = useState<PreparedDocx | null>(null); // modo Word (fiel, docx-preview)
+  const [sheetInit, setSheetInit] = useState<WorkbookData | null>(null); // modo planilha (estilo Sheets)
+  const sheetLatestRef = useRef<WorkbookData | null>(null);
+  const sheetEditorRef = useRef<SpreadsheetEditorHandle>(null);
+  const [sheetDirty, setSheetDirty] = useState(false);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetHits, setSheetHits] = useState<SheetSearchHit[]>([]);
+  const [sheetHitIdx, setSheetHitIdx] = useState(0);
   const [editHtml, setEditHtml] = useState<string | null>(null); // HTML do mammoth, só durante a edição
   const [editing, setEditing] = useState(false); // modo docx: contentEditable ligado
   const [result, setResult] = useState<ResultFile[] | null>(null); // .docx salvo da edição
@@ -370,6 +384,7 @@ const Viewer = () => {
   const lastRenderRef = useRef<{ doc: PdfDoc; mode: ViewMode; zoom: number; page: number } | null>(null);
   const claimRef = useRef(false);
   const location = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
@@ -625,8 +640,21 @@ const Viewer = () => {
     // .slice() garante Uint8Array<ArrayBuffer> (BlobPart) e evita o detach
     // do buffer pelo worker do pdf.js (loadPdf também copia internamente)
     const b = new Blob([bytes.slice()], { type: mimeType });
-    let next: { doc: PdfDoc | null; docxDoc: PreparedDocx | null; imgUrl: string | null };
-    if (isDocxFile(fileName, mimeType)) {
+    let next: {
+      doc: PdfDoc | null;
+      docxDoc: PreparedDocx | null;
+      imgUrl: string | null;
+      sheetDoc: WorkbookData | null;
+    };
+    if (isSpreadsheetFile(fileName, mimeType)) {
+      let parsed: WorkbookData;
+      try {
+        parsed = await parseSpreadsheet(bytes, fileName, mimeType);
+      } catch {
+        throw new Error("não foi possível abrir esta planilha");
+      }
+      next = { doc: null, docxDoc: null, imgUrl: null, sheetDoc: parsed };
+    } else if (isDocxFile(fileName, mimeType)) {
       // prepara e valida ANTES de trocar o que está na tela (abrir é atômico)
       let prepared: PreparedDocx;
       try {
@@ -634,11 +662,11 @@ const Viewer = () => {
       } catch {
         throw new Error("não foi possível abrir este Word");
       }
-      next = { doc: null, imgUrl: null, docxDoc: prepared };
+      next = { doc: null, imgUrl: null, docxDoc: prepared, sheetDoc: null };
     } else if (mimeType.startsWith("image/")) {
-      next = { doc: null, docxDoc: null, imgUrl: URL.createObjectURL(b) };
+      next = { doc: null, docxDoc: null, imgUrl: URL.createObjectURL(b), sheetDoc: null };
     } else {
-      next = { imgUrl: null, docxDoc: null, doc: await loadPdf(bytes, password) };
+      next = { imgUrl: null, docxDoc: null, sheetDoc: null, doc: await loadPdf(bytes, password) };
     }
     // ── commit (parse ok): os efeitos de cleanup destroem o doc antigo
     // (destroyPdf) e revogam o imgUrl antigo quando doc/imgUrl mudam
@@ -651,10 +679,58 @@ const Viewer = () => {
     exitAnnotating(); // troca de arquivo descarta anotações em andamento
     setDoc(next.doc);
     setDocxDoc(next.docxDoc);
+    setSheetInit(next.sheetDoc);
+    sheetLatestRef.current = next.sheetDoc;
+    setSheetDirty(false);
     setEditHtml(null);
     setImgUrl(next.imgUrl);
     // abriu com sucesso (qualquer origem) → registra no histórico do viewer
     void addRecent("viewer", { name: fileName, mime: mimeType, blob: b });
+  };
+
+  /** Cria uma planilha em branco estilo Google Sheets pronta para editar do zero. */
+  const openNewSheet = useCallback(() => {
+    const empty = createEmptyWorkbook("Planilha.xlsx");
+    setName(empty.fileName);
+    setBlob(new Blob([], { type: XLSX_MIME }));
+    setZoom(1);
+    setBookPage(1);
+    setEditing(false);
+    setResult(null);
+    exitAnnotating();
+    setDoc(null);
+    setDocxDoc(null);
+    setImgUrl(null);
+    setEditHtml(null);
+    setSheetInit(empty);
+    sheetLatestRef.current = empty;
+    setSheetDirty(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Exporta o estado atual do editor de planilhas em .xlsx preservando estilos e fórmulas. */
+  const buildCurrentSheetFile = async () => {
+    const latest = sheetEditorRef.current?.commitPending() ?? sheetLatestRef.current;
+    if (!latest) throw new Error("Nenhuma planilha aberta");
+    const outBlob = await exportWorkbookToXlsx(latest);
+    const outName = xlsxName(name ?? latest.fileName);
+    setBlob(outBlob);
+    setName(outName);
+    setSheetDirty(false);
+    return { blob: outBlob, name: outName, mimeType: XLSX_MIME };
+  };
+
+  /** Exporta a aba ativa da planilha como .csv direto em Downloads. */
+  const handleExportSheetCsv = async (currentWb: WorkbookData) => {
+    try {
+      const csvBlob = exportActiveSheetToCsv(currentWb);
+      const base = (name ?? currentWb.fileName).replace(/\.[^.]+$/, "");
+      const csvName = `${base}.csv`;
+      await saveToDevice(csvBlob, csvName, "downloads");
+      toast.success(`CSV salvo em Downloads (${csvName})`);
+    } catch (e) {
+      toast.error(`Erro ao exportar CSV: ${e instanceof Error ? e.message : e}`);
+    }
   };
 
   // ── PDF protegido por senha ──────────────────────────────────────────────
@@ -767,12 +843,20 @@ const Viewer = () => {
   };
 
   const handleOpen = async () => {
-    const [f] = await pickFiles(`application/pdf,${WORD_ACCEPT}`);
+    const [f] = await pickFiles(`application/pdf,${WORD_ACCEPT},${SPREADSHEET_ACCEPT}`);
     if (!f) return;
     try {
-      const mime = isDocxFile(f.name, f.type)
-        ? DOCX_MIME
-        : isWordFile(f.name, f.type) ? DOC_MIME : "application/pdf";
+      const mime = isSpreadsheetFile(f.name, f.type)
+        ? isCsvFile(f.name, f.type)
+          ? CSV_MIME
+          : isXlsFile(f.name, f.type)
+            ? XLS_MIME
+            : XLSX_MIME
+        : isDocxFile(f.name, f.type)
+          ? DOCX_MIME
+          : isWordFile(f.name, f.type)
+            ? DOC_MIME
+            : "application/pdf";
       await tryOpenBytes(new Uint8Array(await f.arrayBuffer()), f.name, mime);
     } catch (e) {
       // tryOpenBytes não lança — só o arrayBuffer() do File chega aqui
@@ -835,8 +919,16 @@ const Viewer = () => {
   // quando a rota é a mesma, ex.: novo intent com o viewer já aberto).
   useEffect(() => {
     const f = consumeOpenFile();
-    if (!f) return;
-    void tryOpenBytes(f.bytes, f.name, f.mimeType);
+    if (f) {
+      void tryOpenBytes(f.bytes, f.name, f.mimeType);
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    if (params.get("new") === "sheet") {
+      openNewSheet();
+      // limpa a query da URL pra evitar recriar em re-render
+      navigate("/viewer", { replace: true });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key]);
 
@@ -1818,7 +1910,7 @@ const Viewer = () => {
     };
   }, [doc, annotating]);
 
-  const hasContent = Boolean(doc || imgUrl || docxDoc);
+  const hasContent = Boolean(doc || imgUrl || docxDoc || sheetInit);
 
   // ── Pesquisa no documento ────────────────────────────────────────────────
   // PDF: índice por página (pdfSearch.ts, getTextContent) → ocorrências →
@@ -1848,6 +1940,8 @@ const Viewer = () => {
     setQuery("");
     setMatches([]);
     setCurrent(-1);
+    setSheetHits([]);
+    setSheetHitIdx(0);
     setSearching(false);
     pendingMatchRef.current = null;
     clearSearchHighlights();
@@ -1859,7 +1953,7 @@ const Viewer = () => {
     docxPiecesRef.current = null;
     if (searchOpenRef.current) closeSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, docxDoc, imgUrl, editing, annotating]);
+  }, [doc, docxDoc, imgUrl, sheetInit, editing, annotating]);
 
   /** Vai pra ocorrência idx da lista dada (a lista pode ainda não estar no estado). */
   const goToMatch = (list: SearchMatch[], idx: number) => {
@@ -1883,6 +1977,11 @@ const Viewer = () => {
   };
 
   const stepMatch = (dir: 1 | -1) => {
+    if (sheetInit) {
+      if (sheetHits.length === 0) return;
+      setSheetHitIdx((i) => (i + dir + sheetHits.length) % sheetHits.length);
+      return;
+    }
     const list = matchesRef.current;
     if (list.length === 0) return;
     const base = currentRef.current < 0 ? (dir > 0 ? -1 : 0) : currentRef.current;
@@ -2011,17 +2110,39 @@ const Viewer = () => {
     applyHighlightsRef.current();
   }, [matches, current, searchOpen]);
 
-  const countLabel = searching
-    ? `${matches.length}…`
-    : matches.length > 0
-      ? `${current + 1}/${matches.length}`
+  const activeMatchTotal = sheetInit ? sheetHits.length : matches.length;
+  const countLabel = sheetInit
+    ? sheetHits.length > 0
+      ? `${(sheetHitIdx % sheetHits.length) + 1}/${sheetHits.length}`
       : query.trim()
         ? "0"
-        : "";
+        : ""
+    : searching
+      ? `${matches.length}…`
+      : matches.length > 0
+        ? `${current + 1}/${matches.length}`
+        : query.trim()
+          ? "0"
+          : "";
 
-  // Salvar o arquivo ABERTO no dispositivo: imagem → galeria, PDF/Word →
+  // Salvar o arquivo ABERTO no dispositivo: imagem → galeria, PDF/Word/Planilha →
   // Downloads (mesma convenção de collection das telas de resultado)
   const saveOpenFile = async () => {
+    if (sheetInit) {
+      if (sheetBusy) return;
+      setSheetBusy(true);
+      try {
+        const out = await buildCurrentSheetFile();
+        await saveToDevice(out.blob, out.name, "downloads");
+        void addRecent("viewer", { name: out.name, mime: XLSX_MIME, blob: out.blob });
+        toast.success(`Planilha salva em Downloads (${out.name})`);
+      } catch (e) {
+        toast.error(`Erro ao salvar planilha: ${e instanceof Error ? e.message : e}`);
+      } finally {
+        setSheetBusy(false);
+      }
+      return;
+    }
     if (!blob || !name) return;
     try {
       await saveToDevice(blob, name, imgUrl ? "images" : "downloads");
@@ -2031,9 +2152,9 @@ const Viewer = () => {
     }
   };
 
-  // layout do modo livro: raiz presa à altura da tela (sem scroll do documento);
-  // o scroll vira interno do container da página
+  // layout preso à altura da tela (modo livro do PDF OU editor de planilhas)
   const bookLayout = Boolean(doc) && viewMode === "book";
+  const fixedViewportLayout = bookLayout || Boolean(sheetInit);
   // Objeto ESTÁVEL pro dangerouslySetInnerHTML: o React 19 re-seta o innerHTML
   // sempre que a identidade do objeto muda (não compara o __html) — cada
   // re-render do viewer recriava os nós e matava a edição não salva.
@@ -2042,13 +2163,16 @@ const Viewer = () => {
   const fileReady = hasContent && Boolean(blob) && Boolean(name);
 
   return (
-    <div className={bookLayout ? "h-full flex flex-col overflow-hidden" : "min-h-full flex flex-col"}>
+    <div className={fixedViewportLayout ? "h-full flex flex-col overflow-hidden" : "min-h-full flex flex-col"}>
       {/* topo: só o que mexe na LEITURA (modo, zoom, lápis); o resto (pesquisar,
           funções, salvar, compartilhar, histórico) mora na barra inferior */}
-      <header className="bg-slate-900 sticky top-0 z-10">
+      <header className="bg-slate-900 sticky top-0 z-10 shrink-0">
         <div className="flex items-center gap-3 p-3">
           <Link to="/"><ArrowLeft size={18} /></Link>
-          <span className="flex-1 text-sm truncate">{name ?? "Visualizar"}</span>
+          <span className="flex-1 text-sm truncate">
+            {name ?? "Visualizar"}
+            {sheetInit && sheetDirty && <span className="text-amber-400 ml-1" title="Alterações não salvas">•</span>}
+          </span>
           {doc && (
             <button
               type="button"
@@ -2059,7 +2183,7 @@ const Viewer = () => {
               {viewMode === "book" ? <ScrollText size={18} /> : <BookOpen size={18} />}
             </button>
           )}
-          {(doc || imgUrl || (docxDoc && !editing)) && (
+          {(doc || imgUrl || sheetInit || (docxDoc && !editing)) && (
             <>
               <button type="button" aria-label="Diminuir zoom"
                 onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
@@ -2162,6 +2286,26 @@ const Viewer = () => {
             className="mx-auto rounded shadow max-w-full"
             style={{ transform: `scale(${zoom})`, transformOrigin: "top left" }} />
         </div>
+      ) : sheetInit ? (
+        <SpreadsheetEditor
+          key="spreadsheet"
+          ref={sheetEditorRef}
+          initialWorkbook={sheetInit}
+          zoom={zoom}
+          searchQuery={searchOpen ? query : ""}
+          searchActiveIndex={sheetHitIdx}
+          onWorkbookChange={(updated) => {
+            if (sheetLatestRef.current && updated !== sheetLatestRef.current) {
+              setSheetDirty(true);
+            }
+            sheetLatestRef.current = updated;
+          }}
+          onSearchHitsChange={(hits) => {
+            setSheetHits(hits);
+            setSheetHitIdx(0);
+          }}
+          onExportCsv={(currentWb) => void handleExportSheetCsv(currentWb)}
+        />
       ) : docxDoc ? (
         <div key="docx" className="flex-1 flex flex-col">
           {result && <div className="p-3 pb-0"><ResultPanel files={result} /></div>}
@@ -2265,11 +2409,22 @@ const Viewer = () => {
           )}
         </div>
       ) : (
-        <div className="flex-1 flex items-center justify-center p-8">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8">
           <button type="button" onClick={handleOpen}
-            className="px-6 py-3 bg-blue-600 rounded-xl text-sm font-medium">
+            className="w-full max-w-xs px-6 py-3 bg-blue-600 rounded-xl text-sm font-medium">
             Escolher arquivo
           </button>
+          <button
+            type="button"
+            data-new-sheet-btn
+            onClick={openNewSheet}
+            className="w-full max-w-xs flex items-center justify-center gap-2 px-6 py-3 bg-slate-800 border border-slate-700 rounded-xl text-sm font-medium text-emerald-300"
+          >
+            <FileSpreadsheet size={16} /> Nova planilha
+          </button>
+          <p className="text-xs text-slate-500 text-center">
+            Aceita PDF, Word (.docx/.doc) e Planilhas (.xlsx/.xls/.csv)
+          </p>
         </div>
       )}
       {/* barra inferior: pesquisar · funções · salvar · compartilhar · histórico
@@ -2308,33 +2463,34 @@ const Viewer = () => {
                 {countLabel}
               </span>
               <button type="button" aria-label="Ocorrência anterior" title="Ocorrência anterior"
-                disabled={matches.length === 0} onClick={() => stepMatch(-1)}
+                disabled={activeMatchTotal === 0} onClick={() => stepMatch(-1)}
                 className="p-1.5 text-slate-300 disabled:opacity-40">
                 <ChevronUp size={18} />
               </button>
               <button type="button" aria-label="Próxima ocorrência" title="Próxima ocorrência"
-                disabled={matches.length === 0} onClick={() => stepMatch(1)}
+                disabled={activeMatchTotal === 0} onClick={() => stepMatch(1)}
                 className="p-1.5 text-slate-300 disabled:opacity-40">
                 <ChevronDown size={18} />
               </button>
             </div>
           ) : (
             <div className="flex items-stretch px-1">
-              {(doc || docxDoc) && (
+              {(doc || docxDoc || sheetInit) && (
                 <BarBtn label="Pesquisar" onClick={() => setSearchOpen(true)}>
                   <Search size={20} />
                 </BarBtn>
               )}
               {fileReady && blob && name && (
                 <ActionsMenu
-                  kind={(doc ? "pdf" : imgUrl ? "image" : "docx") as ViewerFileKind}
+                  kind={(doc ? "pdf" : imgUrl ? "image" : sheetInit ? "spreadsheet" : "docx") as ViewerFileKind}
                   file={{
                     blob,
                     name,
                     mimeType: blob.type ||
-                      (doc ? "application/pdf" : imgUrl ? "image/png" : DOCX_MIME),
+                      (doc ? "application/pdf" : imgUrl ? "image/png" : sheetInit ? XLSX_MIME : DOCX_MIME),
                     password: openPassword ?? undefined,
                   }}
+                  resolveFile={sheetInit ? buildCurrentSheetFile : undefined}
                 >
                   {(open) => (
                     <BarBtn label="Funções" onClick={open}>
@@ -2344,14 +2500,24 @@ const Viewer = () => {
                 </ActionsMenu>
               )}
               {fileReady && (
-                <BarBtn label="Salvar" onClick={saveOpenFile}>
+                <BarBtn label="Salvar" disabled={sheetBusy} onClick={() => void saveOpenFile()}>
                   <Download size={20} />
                 </BarBtn>
               )}
               {fileReady && blob && name && (
-                <ShareMenu payload={{ kind: "blobs", files: [{ blob, name }] }}>
+                <ShareMenu
+                  payload={{ kind: "blobs", files: [{ blob, name }] }}
+                  resolvePayload={
+                    sheetInit
+                      ? async () => {
+                          const out = await buildCurrentSheetFile();
+                          return { kind: "blobs", files: [{ blob: out.blob, name: out.name }] };
+                        }
+                      : undefined
+                  }
+                >
                   {(open) => (
-                    <BarBtn label="Compartilhar" onClick={open}>
+                    <BarBtn label="Compartilhar" disabled={sheetBusy} onClick={open}>
                       <Share2 size={20} />
                     </BarBtn>
                   )}

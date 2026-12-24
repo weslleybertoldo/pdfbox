@@ -6,7 +6,9 @@ import ProgressBar from "../components/ProgressBar";
 import ResultPanel, { type ResultFile } from "../components/ResultPanel";
 import RecentsButton from "../components/RecentsButton";
 import {
-  pickFiles, readFileAsBytes, isWordFile, DOCX_MIME, DOC_MIME, IMG_ACCEPT, WORD_ACCEPT,
+  pickFiles, readFileAsBytes, isWordFile, isSpreadsheetFile,
+  DOCX_MIME, DOC_MIME, XLSX_MIME, XLS_MIME, CSV_MIME,
+  IMG_ACCEPT, WORD_ACCEPT, SPREADSHEET_ACCEPT,
 } from "../lib/files";
 import { wordAsDocx } from "../lib/convert/docToDocx";
 import { consumeActionFile, actionFileToFile } from "../lib/actionFile";
@@ -89,7 +91,7 @@ const ACTIONS: Record<string, ActionCfg> = {
         : [pdfBlob(await htmlFileToPdf(f), `${baseName(f)}.pdf`)],
   },
   "xlsx-to-pdf": {
-    title: "Excel → PDF/Imagem", accept: ".xlsx", askFormat: true,
+    title: "Excel → PDF/Imagem", accept: SPREADSHEET_ACCEPT, askFormat: true,
     run: async ([f], fmt) =>
       fmt === "png"
         ? imgFiles(await xlsxToImages(f, baseName(f), "png"))
@@ -106,7 +108,9 @@ const EXT_MIME: Record<string, string> = {
   pdf: "application/pdf",
   docx: DOCX_MIME,
   doc: DOC_MIME,
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xlsx: XLSX_MIME,
+  xls: XLS_MIME,
+  csv: CSV_MIME,
   html: "text/html",
   htm: "text/html",
   png: "image/png",
@@ -120,7 +124,11 @@ const mimeFor = (f: File): string =>
 /** O arquivo (vindo do viewer) serve pra esta ação? — compara com o accept. */
 const acceptsFile = (accept: string, name: string, mime: string): boolean =>
   accept.split(",").some((a) =>
-    a === ".docx" ? isWordFile(name, mime) : a.includes("/") && a === mime);
+    a === ".docx"
+      ? isWordFile(name, mime)
+      : a === ".xlsx"
+        ? isSpreadsheetFile(name, mime)
+        : a.includes("/") && a === mime);
 
 const Convert = () => {
   const { action = "" } = useParams();

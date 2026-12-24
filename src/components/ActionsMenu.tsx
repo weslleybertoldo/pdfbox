@@ -2,13 +2,13 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
-  FileText, FileType, Image, LockOpen, Merge as MergeIcon, Minimize2, Scissors, Trash2,
+  FileText, FileType, Image, LockOpen, Merge as MergeIcon, Minimize2, Scissors, Table2, Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { setActionFile, type ActionFile } from "../lib/actionFile";
 
 /** Tipo do arquivo aberto no viewer — define quais ações fazem sentido. */
-export type ViewerFileKind = "pdf" | "image" | "docx";
+export type ViewerFileKind = "pdf" | "image" | "docx" | "spreadsheet";
 
 interface ActionDef {
   label: string;
@@ -37,6 +37,9 @@ const ACTIONS: Record<ViewerFileKind, ActionDef[]> = {
     { label: "Word → PDF", route: "/convert/word-to-pdf", icon: FileType },
     { label: "Word → Imagem", route: "/convert/word-to-image", icon: Image },
   ],
+  spreadsheet: [
+    { label: "Excel → PDF/Imagem", route: "/convert/xlsx-to-pdf", icon: Table2 },
+  ],
 };
 
 /**
@@ -45,17 +48,20 @@ const ACTIONS: Record<ViewerFileKind, ActionDef[]> = {
  * tela dela — que abre já com o arquivo carregado, sem picker. O trigger é
  * render-prop (mesmo padrão do ShareMenu).
  */
-const ActionsMenu = ({ kind, file, children }: {
+const ActionsMenu = ({ kind, file, resolveFile, children }: {
   kind: ViewerFileKind;
   file: ActionFile;
+  /** Quando a planilha foi editada, resolve o blob atualizado na hora do toque. */
+  resolveFile?: () => Promise<ActionFile>;
   children: (open: () => void) => ReactNode;
 }) => {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
 
-  const go = (route: string) => {
+  const go = async (route: string) => {
     setOpen(false);
-    setActionFile(file);
+    const actual = resolveFile ? await resolveFile() : file;
+    setActionFile(actual);
     navigate(route);
   };
 

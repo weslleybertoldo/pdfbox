@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  Eye, Image, FileText, FileType, Table2, Globe, Minimize2,
+  Eye, Image, FileText, FileType, Table2, FileSpreadsheet, Globe, Minimize2,
   Film, Merge as MergeIcon, Scissors, Settings, Trash2, Camera, LockOpen,
 } from "lucide-react";
 import FooterVersion from "../components/FooterVersion";
@@ -9,7 +9,8 @@ import ShareTargetsConfig from "../components/ShareTargetsConfig";
 import { shareTargetsAvailable } from "../lib/shareTargets";
 
 const ACTIONS = [
-  { to: "/viewer", icon: Eye, label: "Abrir PDF/Word", desc: "Visualizar/editar" },
+  { to: "/viewer", icon: Eye, label: "Abrir arquivo", desc: "PDF, Word e Planilhas" },
+  { to: "/viewer?new=sheet", icon: FileSpreadsheet, label: "Nova planilha", desc: "Criar estilo Sheets" },
   { to: "/convert/pdf-to-image", icon: Image, label: "PDF → Imagem", desc: "PNG ou JPG" },
   { to: "/convert/pdf-to-word", icon: FileText, label: "PDF → Word", desc: "Texto + imagens" },
   { to: "/convert/image-to-pdf", icon: FileType, label: "Imagem → PDF", desc: "PNG/JPG/WebP" },
@@ -17,7 +18,7 @@ const ACTIONS = [
   { to: "/convert/word-to-pdf", icon: FileType, label: "Word → PDF", desc: ".docx e .doc" },
   { to: "/convert/word-to-image", icon: Image, label: "Word → Imagem", desc: ".docx e .doc" },
   { to: "/convert/html-to-pdf", icon: Globe, label: "HTML → PDF/Imagem", desc: ".html" },
-  { to: "/convert/xlsx-to-pdf", icon: Table2, label: "Excel → PDF/Imagem", desc: ".xlsx" },
+  { to: "/convert/xlsx-to-pdf", icon: Table2, label: "Excel → PDF/Imagem", desc: ".xlsx, .xls e .csv" },
   { to: "/compress/pdf", icon: Minimize2, label: "Comprimir PDF", desc: "Leve/Média/Forte" },
   { to: "/compress/image", icon: Minimize2, label: "Comprimir Imagem", desc: "Foto, PNG, JPG" },
   { to: "/compress/video", icon: Film, label: "Comprimir Vídeo", desc: "MP4 e outros" },
