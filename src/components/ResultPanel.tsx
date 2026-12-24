@@ -2,7 +2,7 @@ import { Download, Eye, Share2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { saveToDevice } from "../lib/mediaSaver";
-import { formatBytes, DOCX_MIME } from "../lib/files";
+import { formatBytes, DOCX_MIME, isSpreadsheetFile } from "../lib/files";
 import { setOpenFile } from "../lib/openFileStore";
 import ShareMenu from "./ShareMenu";
 
@@ -12,11 +12,12 @@ export interface ResultFile {
   collection: "downloads" | "images" | "video";
 }
 
-/** O viewer renderiza PDF, imagem e Word — xlsx não ganha "Visualizar". */
+/** O viewer renderiza PDF, imagem, Word e planilhas (.xlsx, .xls, .csv). */
 const isViewable = (f: ResultFile) =>
   f.blob.type === "application/pdf" ||
   f.blob.type.startsWith("image/") ||
-  f.blob.type === DOCX_MIME;
+  f.blob.type === DOCX_MIME ||
+  isSpreadsheetFile(f.name, f.blob.type);
 
 /** sizeBefore: mostra "antes → depois" (compressões). */
 const ResultPanel = ({ files, sizeBefore }: { files: ResultFile[]; sizeBefore?: number }) => {

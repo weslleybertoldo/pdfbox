@@ -39,8 +39,10 @@ export const AppIcon = ({ app, size = 32 }: { app: ShareTargetApp; size?: number
  * comportamento web atual (download). O trigger é render-prop pra cada tela
  * manter o próprio estilo de botão.
  */
-const ShareMenu = ({ payload, children }: {
+const ShareMenu = ({ payload, resolvePayload, children }: {
   payload: SharePayload;
+  /** Resolve um payload fresco na hora do compartilhamento (ex.: planilha editada). */
+  resolvePayload?: () => Promise<SharePayload>;
   children: (open: () => void) => ReactNode;
 }) => {
   const [open, setOpen] = useState(false);
@@ -53,9 +55,13 @@ const ShareMenu = ({ payload, children }: {
     setChosenOpen(false);
   };
 
+  const getPayload = async () => (resolvePayload ? await resolvePayload() : payload);
+
   const handleTrigger = () => {
     if (!shareTargetsAvailable()) {
-      void shareGeneral(payload).catch(() => {/* usuário fechou a share sheet */});
+      void getPayload()
+        .then((p) => shareGeneral(p))
+        .catch(() => {/* usuário fechou a share sheet */});
       return;
     }
     setFavorites(null);
@@ -65,7 +71,9 @@ const ShareMenu = ({ payload, children }: {
 
   const handleGeneral = () => {
     close();
-    void shareGeneral(payload).catch(() => {/* usuário fechou a share sheet */});
+    void getPayload()
+      .then((p) => shareGeneral(p))
+      .catch(() => {/* usuário fechou a share sheet */});
   };
 
   const handleChosen = () => {
@@ -83,7 +91,7 @@ const ShareMenu = ({ payload, children }: {
   const handleApp = async (app: ShareTargetApp) => {
     close();
     try {
-      await shareToApp(app, payload);
+      await shareToApp(app, await getPayload());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Erro ao compartilhar");
     }

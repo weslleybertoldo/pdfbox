@@ -28,6 +28,34 @@ export const isWordFile = (name: string, mimeType: string): boolean =>
 /** accept do seletor pra Word: .docx e o .doc antigo (MIME + extensão, pro picker do Android). */
 export const WORD_ACCEPT = `${DOCX_MIME},.docx,${DOC_MIME},.doc`;
 
+/** MIMEs de planilhas suportadas (.xlsx, .xls, .csv). */
+export const XLSX_MIME =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+export const XLS_MIME = "application/vnd.ms-excel";
+export const CSV_MIME = "text/csv";
+
+export const isXlsxFile = (name: string, mimeType: string): boolean =>
+  mimeType === XLSX_MIME || /\.xlsx$/i.test(name);
+
+export const isXlsFile = (name: string, mimeType: string): boolean =>
+  !isXlsxFile(name, mimeType) && (mimeType === XLS_MIME || /\.xls$/i.test(name));
+
+export const isCsvFile = (name: string, mimeType: string): boolean =>
+  mimeType === CSV_MIME ||
+  mimeType === "text/comma-separated-values" ||
+  /\.csv$/i.test(name);
+
+export const isSpreadsheetFile = (name: string, mimeType: string): boolean =>
+  isXlsxFile(name, mimeType) || isXlsFile(name, mimeType) || isCsvFile(name, mimeType);
+
+/** accept do seletor pra Planilhas: .xlsx, .xls e .csv (MIME + extensão). */
+export const SPREADSHEET_ACCEPT =
+  `${XLSX_MIME},.xlsx,${XLS_MIME},.xls,${CSV_MIME},text/comma-separated-values,.csv`;
+
+/** Garante extensão .xlsx ao exportar uma planilha editada (.xls/.csv -> .xlsx). */
+export const xlsxName = (name: string): string =>
+  /\.xlsx$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.xlsx`;
+
 /** Abre o file picker e devolve os arquivos escolhidos. */
 export function pickFiles(accept: string, multiple = false): Promise<File[]> {
   return new Promise((resolve) => {

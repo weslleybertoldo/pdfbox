@@ -113,6 +113,10 @@ public class IntentReceiverPlugin extends Plugin {
       case "image/webp": return "webp";
       case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": return "docx";
       case "application/msword": return "doc";
+      case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": return "xlsx";
+      case "application/vnd.ms-excel": return "xls";
+      case "text/csv":
+      case "text/comma-separated-values": return "csv";
       default: return "bin";
     }
   }
